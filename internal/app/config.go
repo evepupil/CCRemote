@@ -170,6 +170,9 @@ func (c *Config) writeSSHConfig() error {
 	var b strings.Builder
 	b.WriteString(begin + "\n")
 	fmt.Fprintf(&b, "Host %s\n", c.Alias())
+	// 用 ccr 自己的 known_hosts：用户那份有可能被策略/加密软件挡着写不进去
+	// （实测这台 Windows 上 ssh 报 hostfile_replace_entries failed: Permission denied）。
+	b.WriteString("  UserKnownHostsFile ~/.ccr/known_hosts\n")
 	for _, line := range c.Block {
 		b.WriteString(line + "\n")
 	}

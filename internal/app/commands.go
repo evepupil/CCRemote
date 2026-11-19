@@ -105,6 +105,14 @@ func cmdInit(args []string) int {
 	if cfg.RemoteRoot == "" {
 		cfg.RemoteRoot = "~/ccr/" + cfg.User
 	}
+	// 远端根目录必须是 mac 上的路径。git-bash 会把 /tmp/x 之类的参数改写成 C:/Users/...，
+	// 那种值一旦发过去就会在 mac 上建出一个叫 "C:" 的目录（踩过）。
+	if len(cfg.RemoteRoot) >= 2 && cfg.RemoteRoot[1] == ':' || (!strings.HasPrefix(cfg.RemoteRoot, "/") && !strings.HasPrefix(cfg.RemoteRoot, "~")) {
+		fmt.Printf("--root 要写远端（mac）上的路径，比如 ~/ccr/%s 或 /Users/xxx/ccr/%s\n", cfg.User, cfg.User)
+		fmt.Printf("现在这个值像是本机路径：%s\n", cfg.RemoteRoot)
+		fmt.Println("（git-bash 会把 /tmp/... 这类参数自动改写成 Windows 路径，换成 ~/... 就没事）")
+		return 2
+	}
 	cfg.CreatedAt = time.Now().Format(time.RFC3339)
 	if err := cfg.writeSSHConfig(); err != nil {
 		fmt.Println("写 SSH 配置失败：" + err.Error())
@@ -118,13 +126,29 @@ func cmdInit(args []string) int {
 	s := NewSSH(cfg)
 	fmt.Printf("连接 %s（ssh 别名 %s）...\n", target, cfg.Alias())
 	if err := s.Ensure(); err != nil {
-		if !isAuthErr(err) {
+		if HostKeyChanged(err) {
+			fmt.Println("这台机器的 ssh 指纹跟上次记录的不一样，先别继续：")
+			fmt.Printf("  %s\n", err.Error())
+			fmt.Println("确认是你自己换过机器/重装系统的话，删掉 ~/.ccr/known_hosts 里对应那行再跑一次。")
+			return 1
+		}
+		if HostKeyUnknown(err) {
+			fmt.Println("第一次连这台机器。下面是它报的主机公钥指纹：")
+			if e2 := s.TrustHostKey(confirmFingerprint); e2 != nil {
+				fmt.Println("没装主机公钥，先不继续：" + e2.Error())
+				return 1
+			}
+			s = NewSSH(cfg)
+			err = s.Ensure()
+		}
+		if err != nil && !isAuthErr(err) {
 			fmt.Println("连不上：" + err.Error())
 			fmt.Println("提示：先确认 `ssh " + target + "` 能直接登进去（密钥、known_hosts、Tailscale 在线）")
 			return 1
 		}
 		// 第一次得把公钥装上去；之后全程不需要密码
-		fmt.Println("远端还不认本机的公钥（这个 ccr 不自带密码登录，也不用密码：装一次公钥就行）。")
+		fmt.Printf("主机指纹过了，但认证没过：%s\n", err.Error())
+		fmt.Println("这个 ccr 不自带密码登录，也不用密码：装一次公钥就行。")
 		pub := pickPublicKey(cfg)
 		if pub == "" {
 			fmt.Println("本机没找到公钥。先生成一把：ssh-keygen -t ed25519，再重跑 ccr init --install-key")
@@ -983,17 +1007,39 @@ func pickPublicKey(cfg *Config) string {
 	return ""
 }
 
-// installKeyInteractive 用 ssh-copy-id 装公钥。它会问一次远端密码，密码由 ssh 自己处理，
-// ccr 不接触、不保存。Windows 的 git-bash 自带 ssh-copy-id。
+// installKeyInteractive 装公钥。优先 ssh-copy-id（本机没有它就用 ssh 自己干：
+// 把公钥写进远端命令里，stdin 留给密码提示）。密码由 ssh 自己处理，ccr 不接触、不保存。
 func installKeyInteractive(cfg *Config, pub string) error {
-	if _, err := exec.LookPath("ssh-copy-id"); err != nil {
-		return fmt.Errorf("本机没有 ssh-copy-id")
-	}
-	fmt.Println("接下来会走一次 ssh-copy-id，可能要你输一次远端密码：")
-	c := exec.Command("ssh-copy-id", "-i", pub, cfg.Alias())
-	c.Stdin, c.Stdout, c.Stderr = os.Stdin, os.Stdout, os.Stderr
-	if err := c.Run(); err != nil {
+	raw, err := os.ReadFile(pub)
+	if err != nil {
 		return err
 	}
-	return nil
+	key := strings.TrimSpace(string(raw))
+	if key == "" {
+		return fmt.Errorf("公钥是空的：%s", pub)
+	}
+	if _, err := exec.LookPath("ssh-copy-id"); err == nil {
+		fmt.Println("接下来会走一次 ssh-copy-id，可能要你输一次远端密码：")
+		c := exec.Command("ssh-copy-id", "-i", pub, cfg.Alias())
+		c.Stdin, c.Stdout, c.Stderr = os.Stdin, os.Stdout, os.Stderr
+		return c.Run()
+	}
+	// 本机没有 ssh-copy-id（Windows 的 PATH 里通常就没有），自己拼一条远端命令
+	remote := "mkdir -p ~/.ssh && chmod 700 ~/.ssh && touch ~/.ssh/authorized_keys && " +
+		"grep -qxF " + shq(key) + " ~/.ssh/authorized_keys || echo " + shq(key) + " >> ~/.ssh/authorized_keys; " +
+		"chmod 600 ~/.ssh/authorized_keys"
+	fmt.Println("接下来要你输一次远端密码（只为装公钥，之后不再需要）：")
+	c := exec.Command("ssh", "-tt", "-o", "NumberOfPasswordPrompts=1", cfg.Alias(), remote)
+	c.Stdin, c.Stdout, c.Stderr = os.Stdin, os.Stdout, os.Stderr
+	return c.Run()
+}
+
+// confirmFingerprint 打所有指纹，问一次 yes。
+func confirmFingerprint(fps []string) bool {
+	for _, fp := range fps {
+		fmt.Printf("  %s\n", fp)
+	}
+	fmt.Print("信任这台机器吗？输 yes 继续: ")
+	line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
+	return strings.EqualFold(strings.TrimSpace(line), "yes") || strings.EqualFold(strings.TrimSpace(line), "y")
 }

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -241,4 +242,113 @@ func (s *SSH) WriteRemote(path string, data []byte) error {
 		return fmt.Errorf("%s", msg)
 	}
 	return nil
+}
+
+// HostKeyUnknown / HostKeyChanged 用来区分"第一次连"和"指纹变了"。
+func HostKeyUnknown(err error) bool {
+	if err == nil {
+		return false
+	}
+	m := strings.ToLower(err.Error())
+	return strings.Contains(m, "host key verification failed") && !strings.Contains(m, "identification has changed")
+}
+
+func HostKeyChanged(err error) bool {
+	if err == nil {
+		return false
+	}
+	return strings.Contains(strings.ToLower(err.Error()), "identification has changed")
+}
+
+// AcceptHostKey 用交互终端连一次，让用户看清指纹后自己确认 yes。
+// 只有"第一次连"才该走这里；指纹变了不能自动接受。
+func (s *SSH) AcceptHostKey() error {
+	c := exec.Command("ssh", append(s.targetArgs(), "true")...)
+	c.Stdin, c.Stdout, c.Stderr = os.Stdin, os.Stdout, os.Stderr
+	return c.Run()
+}
+
+// TrustHostKey 第一次连一台机器时用：ssh-keyscan 取回公钥，打印指纹，问过用户后
+// 写进 ccr 自己的 known_hosts。不用交互式 ssh 是因为 Windows 上 ssh 的确认提示
+// 在非 tty 下读不到输入（实测直接 Host key verification failed）。
+func (s *SSH) TrustHostKey(confirm func(fingerprints []string) bool) error {
+	host, port := splitHostPort(s.cfg.Block)
+	if host == "" {
+		return fmt.Errorf("配置里没有 HostName")
+	}
+	args := []string{"-T", "5"}
+	if port != "" && port != "22" {
+		args = append(args, "-p", port)
+	}
+	args = append(args, host)
+	scan, err := exec.Command("ssh-keyscan", args...).Output()
+	if err != nil || len(bytes.TrimSpace(scan)) == 0 {
+		return fmt.Errorf("ssh-keyscan 拿不到 %s 的主机公钥（端口不通或被挡）", host)
+	}
+	var lines, fps []string
+	for _, line := range strings.Split(string(scan), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		fp := fingerprintOf(line)
+		if fp == "" {
+			continue
+		}
+		fps = append(fps, fp)
+		if port != "" && port != "22" {
+			// 非 22 端口在 known_hosts 里写成 [host]:port
+			f := strings.Fields(line)
+			if len(f) == 3 {
+				line = "[" + host + "]:" + port + " " + f[1] + " " + f[2]
+			}
+		}
+		lines = append(lines, line)
+	}
+	if len(lines) == 0 {
+		return fmt.Errorf("没扫到可用的主机公钥")
+	}
+	if !confirm(fps) {
+		return fmt.Errorf("没有接受这个指纹")
+	}
+	if err := os.MkdirAll(Dir(), 0o700); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(filepath.Join(Dir(), "known_hosts"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	for _, line := range lines {
+		if _, err := f.WriteString(line + "\n"); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func fingerprintOf(keyLine string) string {
+	c := exec.Command("ssh-keygen", "-lf", "-")
+	c.Stdin = strings.NewReader(keyLine)
+	out, err := c.Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func splitHostPort(block []string) (host, port string) {
+	for _, line := range block {
+		f := strings.Fields(strings.TrimSpace(line))
+		if len(f) != 2 {
+			continue
+		}
+		switch strings.ToLower(f[0]) {
+		case "hostname":
+			host = f[1]
+		case "port":
+			port = f[1]
+		}
+	}
+	return
 }
