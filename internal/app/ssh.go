@@ -124,11 +124,17 @@ func (s *SSH) exec(tty bool, cmdline string) (string, error) {
 }
 
 // Interactive 把本地终端接到远端命令上（跑 claude 用）。
-func (s *SSH) Interactive(cmdline string) error {
+// forwards 里的条目会变成 -R（反向端口转发，git 替身靠它回连本机）。
+func (s *SSH) Interactive(cmdline string, forwards ...string) error {
 	if err := s.Ensure(); err != nil {
 		return err
 	}
-	c := exec.Command("ssh", append(s.targetArgs(), "-tt", cmdline)...)
+	args := append([]string{}, s.targetArgs()...)
+	for _, f := range forwards {
+		args = append(args, "-R", f)
+	}
+	args = append(args, "-tt", cmdline)
+	c := exec.Command("ssh", args...)
 	c.Stdin = os.Stdin
 	c.Stdout = os.Stdout
 	c.Stderr = os.Stderr
@@ -197,3 +203,21 @@ func firstLines(s string, n int) string {
 func shq(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 
 func (s *SSH) SSHHostDisplay() string { return s.cfg.SSHHost + " (别名 " + s.cfg.Alias() + ")" }
+
+// RunWithForwards 在带反向端口转发的连接上跑一条命令（非交互，返回合并输出）。
+// 转发必须和命令在同一条 ssh 连接上，所以不能复用 Exec。
+func (s *SSH) RunWithForwards(cmdline string, forwards []string) (string, error) {
+	if err := s.Ensure(); err != nil {
+		return "", err
+	}
+	args := append([]string{}, s.targetArgs()...)
+	for _, f := range forwards {
+		args = append(args, "-R", f)
+	}
+	args = append(args, cmdline)
+	c := exec.Command("ssh", args...)
+	var buf bytes.Buffer
+	c.Stdout, c.Stderr = &buf, &buf
+	err := c.Run()
+	return buf.String(), err
+}

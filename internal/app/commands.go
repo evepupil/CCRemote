@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"strconv"
@@ -25,6 +26,10 @@ func Main(args []string) int {
 	}
 	cmd := args[0]
 	rest := args[1:]
+	// 远端替身：这个二进制在 Mac 上名叫 git，被调用时走这里
+	if cmd == "__git" || strings.EqualFold(filepath.Base(os.Args[0]), "git") || strings.EqualFold(filepath.Base(os.Args[0]), "git.exe") {
+		return GitShim(os.Args[1:])
+	}
 	switch cmd {
 	case "init":
 		return cmdInit(rest)
@@ -40,6 +45,8 @@ func Main(args []string) int {
 		return cmdStatus()
 	case "sync":
 		return cmdSync(rest)
+	case "exec":
+		return cmdExec(rest)
 	case "doctor":
 		return cmdDoctor()
 	case "tunnel", "daemon":
@@ -66,8 +73,9 @@ func cmdInit(args []string) int {
 	ident := fs.String("identity", "", "私钥路径（留空用默认密钥/agent）")
 	root := fs.String("root", "", "远端每用户根目录（默认 ~/ccr/<user>）")
 	mutagenPath := fs.String("mutagen", "", "mutagen 可执行文件路径")
+	macBinary := fs.String("mac-binary", "", "远端替身用的可执行文件（默认找同目录的 ccr-darwin-arm64）")
 	installKey := fs.Bool("install-key", false, "把本机公钥装到远端 authorized_keys")
-	_ = fs.Parse(reorderArgs(args, "--user", "--host", "--port", "--identity", "--root", "--mutagen"))
+	_ = fs.Parse(reorderArgs(args, "--user", "--host", "--port", "--identity", "--root", "--mutagen", "--mac-binary"))
 
 	if *user == "" || *host == "" {
 		fmt.Println("用法: ccr init --user <名字> --host <user@host> [--port 22]")
@@ -143,6 +151,22 @@ func cmdInit(args []string) int {
 	if err := cfg.Save(); err != nil {
 		fmt.Println("写配置失败：" + err.Error())
 		return 1
+	}
+
+	// 远端 git 替身：Mac 上名为 bin/git，实际是这份二进制，通过隧道回本机执行 git
+	bin := *macBinary
+	if bin == "" {
+		bin = findShimBinary()
+	}
+	if bin == "" {
+		fmt.Println()
+		fmt.Println("注意：没找到远端替身二进制（ccr-darwin-arm64），远端 git 会走系统那个 ——")
+		fmt.Println("      远端工作区没有 .git，所以 claude 在远端敲 git 会报 not a git repository。")
+		fmt.Println("      修法：把 build 出来的 ccr-darwin-arm64 放到 ccr.exe 同目录，再跑一次 ccr init。")
+	} else if err := deployShim(cfg, bin); err != nil {
+		fmt.Println("部署远端 git 替身失败：" + err.Error())
+	} else {
+		fmt.Printf("远端 git 替身已部署：%s/bin/git（%s）\n", cfg.RemoteRoot, filepath.Base(bin))
 	}
 
 	fmt.Println()
@@ -378,20 +402,34 @@ func cmdOpen(args []string) int {
 	defer stop()
 	go s.KeepAlive(ctx, 20*time.Second, logf)
 
+	// 远端 git 反向隧道：Mac 上的 git 替身通过 ssh -R 回来在本机执行
+	gp, gerr := StartGitProxy(cfg, reg, logf)
+	if gerr != nil {
+		fmt.Println("提示：git 反向隧道没起来（" + gerr.Error() + "），远端会用系统 git")
+	}
+	var forwards []string
+	if gp != nil {
+		defer gp.Close()
+		forwards = append(forwards, gp.Forward())
+	}
+
 	mode := "claude"
 	if !*safe {
 		mode += " --permission-mode bypassPermissions"
 	}
-	launch := "cd " + shq(p.Remote) + " && export CLAUDE_CONFIG_DIR=" + shq(cfg.ClaudeDir()) +
-		" TERM=xterm-256color && exec " + mode
+	env := "export CLAUDE_CONFIG_DIR=" + shq(cfg.ClaudeDir()) + " TERM=xterm-256color;"
+	if gp != nil {
+		env += gp.EnvExport()
+	}
+	base := "cd " + shq(p.Remote) + " && " + env + " "
+	launch := base + "exec " + mode
 	if !*noTmux {
 		sess := "ccr-" + cfg.User + "-" + p.Name
-		launch = "cd " + shq(p.Remote) + " && export CLAUDE_CONFIG_DIR=" + shq(cfg.ClaudeDir()) +
-			" TERM=xterm-256color; if command -v tmux >/dev/null 2>&1; then exec tmux new -A -s " + shq(sess) + " " + mode +
+		launch = base + "if command -v tmux >/dev/null 2>&1; then exec tmux new -A -s " + shq(sess) + " " + mode +
 			"; else exec " + mode + "; fi"
 	}
 	fmt.Printf("→ %s @ %s\n", p.Name, p.Remote)
-	if err := s.Interactive(launch); err != nil {
+	if err := s.Interactive(launch, forwards...); err != nil {
 		fmt.Println("远端会话结束：" + err.Error())
 		// 退出后把远端改动拉回本地，别让它停在那儿
 		if ferr := m.FlushProject(cfg, p); ferr != nil {
@@ -658,6 +696,9 @@ func cmdDoctor() int {
 		}
 		out2, e3 := s.Exec("test -d " + shq(cfg.WorkspaceDir()) + " && ls -A " + shq(cfg.ClaudeDir()) + " | head -3")
 		report(e3 == nil, "工作区", cfg.WorkspaceDir()+" 存在"+" "+oneLine(out2))
+		shim := joinRemote(cfg.RemoteRoot, "bin")
+		_, e4 := s.Exec("test -x " + shq(shim+"/ccr") + " -a -L " + shq(shim+"/git"))
+		report(e4 == nil, "git 替身", map[bool]string{true: shim + "/git（远端 git 走隧道回本机）", false: "未部署，重跑 ccr init"}[e4 == nil])
 	}
 
 	reg, _ := loadRegistry()
@@ -767,4 +808,105 @@ func reorderArgs(args []string, withValue ...string) []string {
 		pos = append(pos, a)
 	}
 	return append(flags, pos...)
+}
+
+// findShimBinary 在 ccr 可执行文件旁边找远端替身二进制。
+func findShimBinary() string {
+	exe, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	dir := filepath.Dir(exe)
+	for _, n := range []string{"ccr-darwin-arm64", "ccr-darwin-amd64"} {
+		p := filepath.Join(dir, n)
+		if st, err := os.Stat(p); err == nil && !st.IsDir() {
+			return p
+		}
+	}
+	return ""
+}
+
+// deployShim 把二进制 scp 到远端 <root>/bin/ccr，再建一个叫 git 的软链。
+func deployShim(cfg *Config, src string) error {
+	bin := joinRemote(cfg.RemoteRoot, "bin")
+	s := NewSSH(cfg)
+	if out, err := s.Exec("mkdir -p " + shq(bin)); err != nil {
+		return fmt.Errorf("%s", strings.TrimSpace(out))
+	}
+	c := exec.Command("scp", "-q", src, cfg.Alias()+":"+bin+"/ccr")
+	if out, err := c.CombinedOutput(); err != nil {
+		msg := strings.TrimSpace(string(out))
+		if msg == "" {
+			msg = err.Error()
+		}
+		return fmt.Errorf("scp 失败：%s", msg)
+	}
+	cmd := "chmod +x " + shq(bin+"/ccr") + " && ln -sf ccr " + shq(bin+"/git")
+	if out, err := s.Exec(cmd); err != nil {
+		return fmt.Errorf("%s", strings.TrimSpace(out))
+	}
+	return nil
+}
+
+// cmdExec 用与 ccr 相同的环境（含 git 反向隧道）在远端跑一条命令。
+// 日常用不到，主要用来验证和排查：ccr exec <项目> -- git status
+func cmdExec(args []string) int {
+	var rest []string
+	sep := -1
+	for i, a := range args {
+		if a == "--" {
+			sep = i
+			break
+		}
+	}
+	if sep < 1 || sep == len(args)-1 {
+		fmt.Println("用法: ccr exec <项目> -- <远端命令>")
+		return 2
+	}
+	name := args[0]
+	rest = args[sep+1:]
+
+	cfg, err := LoadConfig()
+	if err != nil {
+		fmt.Println(err)
+		return 1
+	}
+	reg, err := loadRegistry()
+	if err != nil {
+		fmt.Println(err)
+		return 1
+	}
+	p := reg.find(name)
+	if p == nil {
+		fmt.Println("没有这个项目：" + name)
+		return 1
+	}
+	m, err := NewMutagen(cfg)
+	if err != nil {
+		fmt.Println(err)
+		return 1
+	}
+	if err := m.EnsureProject(cfg, p, nil); err != nil {
+		fmt.Println(err)
+		return 1
+	}
+	_ = m.FlushProject(cfg, p)
+
+	gp, gerr := StartGitProxy(cfg, reg, nil)
+	if gerr != nil {
+		fmt.Println("git 隧道没起来：" + gerr.Error())
+		return 1
+	}
+	defer gp.Close()
+	var forwards []string
+	forwards = append(forwards, gp.Forward())
+
+	env := "export CLAUDE_CONFIG_DIR=" + shq(cfg.ClaudeDir()) + ";" + gp.EnvExport()
+	line := env + " cd " + shq(p.Remote) + " && " + strings.Join(rest, " ")
+	out, err := NewSSH(cfg).RunWithForwards(line, forwards)
+	fmt.Print(out)
+	if err != nil {
+		return 1
+	}
+	return 0
 }
