@@ -118,9 +118,32 @@ func cmdInit(args []string) int {
 	s := NewSSH(cfg)
 	fmt.Printf("连接 %s（ssh 别名 %s）...\n", target, cfg.Alias())
 	if err := s.Ensure(); err != nil {
-		fmt.Println("连不上：" + err.Error())
-		fmt.Println("提示：先确认 `ssh " + target + "` 能直接登进去（密钥、known_hosts、Tailscale 在线）")
-		return 1
+		if !isAuthErr(err) {
+			fmt.Println("连不上：" + err.Error())
+			fmt.Println("提示：先确认 `ssh " + target + "` 能直接登进去（密钥、known_hosts、Tailscale 在线）")
+			return 1
+		}
+		// 第一次得把公钥装上去；之后全程不需要密码
+		fmt.Println("远端还不认本机的公钥（这个 ccr 不自带密码登录，也不用密码：装一次公钥就行）。")
+		pub := pickPublicKey(cfg)
+		if pub == "" {
+			fmt.Println("本机没找到公钥。先生成一把：ssh-keygen -t ed25519，再重跑 ccr init --install-key")
+			return 1
+		}
+		if err := installKeyInteractive(cfg, pub); err != nil {
+			fmt.Println()
+			fmt.Println("自动装公钥没成功：" + err.Error())
+			fmt.Println("手动方式（任选一种）：")
+			fmt.Printf("  1) 在能登进那台机器的终端里跑： ssh-copy-id -i %s %s\n", pub, cfg.Alias())
+			fmt.Printf("  2) 或者把 %s 里的内容追加到那台机器的 ~/.ssh/authorized_keys\n", pub)
+			return 1
+		}
+		s = NewSSH(cfg)
+		if err := s.Ensure(); err != nil {
+			fmt.Println("公钥装上了但还连不上：" + err.Error())
+			return 1
+		}
+		fmt.Println("公钥已装好，之后不再需要密码。")
 	}
 
 	if strings.HasPrefix(cfg.RemoteRoot, "~") {
@@ -139,7 +162,7 @@ func cmdInit(args []string) int {
 
 	if *installKey {
 		if err := installKeyRemote(cfg); err != nil {
-			fmt.Println("装公钥失败（不影响后续，如果你已经能免密登录就忽略）：" + err.Error())
+			fmt.Println("重装公钥失败（不影响后续，如果你已经能免密登录就忽略）：" + err.Error())
 		}
 	}
 
@@ -928,4 +951,49 @@ func cmdExec(args []string) int {
 		return 1
 	}
 	return 0
+}
+
+// isAuthErr 判断是不是"远端不认我们的公钥"，这种情况值得引导用户装公钥。
+func isAuthErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	m := strings.ToLower(err.Error())
+	return strings.Contains(m, "permission denied") || strings.Contains(m, "no supported authentication") ||
+		strings.Contains(m, "publickey")
+}
+
+// pickPublicKey 找要装到远端的公钥：优先 --identity 对应那把，其次默认那把。
+func pickPublicKey(cfg *Config) string {
+	home, _ := os.UserHomeDir()
+	cands := []string{}
+	for _, id := range cfg.IdentityFiles() {
+		cands = append(cands, id+".pub")
+	}
+	for _, n := range []string{"id_ed25519.pub", "id_rsa.pub"} {
+		cands = append(cands, filepath.Join(home, ".ssh", n))
+	}
+	for _, p := range cands {
+		if st, err := os.Stat(p); err == nil && !st.IsDir() && strings.HasSuffix(p, ".pub") {
+			if b, err := os.ReadFile(p); err == nil && strings.TrimSpace(string(b)) != "" {
+				return p
+			}
+		}
+	}
+	return ""
+}
+
+// installKeyInteractive 用 ssh-copy-id 装公钥。它会问一次远端密码，密码由 ssh 自己处理，
+// ccr 不接触、不保存。Windows 的 git-bash 自带 ssh-copy-id。
+func installKeyInteractive(cfg *Config, pub string) error {
+	if _, err := exec.LookPath("ssh-copy-id"); err != nil {
+		return fmt.Errorf("本机没有 ssh-copy-id")
+	}
+	fmt.Println("接下来会走一次 ssh-copy-id，可能要你输一次远端密码：")
+	c := exec.Command("ssh-copy-id", "-i", pub, cfg.Alias())
+	c.Stdin, c.Stdout, c.Stderr = os.Stdin, os.Stdout, os.Stderr
+	if err := c.Run(); err != nil {
+		return err
+	}
+	return nil
 }

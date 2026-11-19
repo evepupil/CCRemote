@@ -76,3 +76,32 @@ func TestRewriteCwdField(t *testing.T) {
 		t.Errorf("最后一行被动了：%q", out)
 	}
 }
+
+func TestIsAuthErr(t *testing.T) {
+	cases := []struct {
+		msg  string
+		want bool
+	}{
+		{"ssh 连不上 x：Permission denied (publickey).", true},
+		{"ssh 连不上 x：no supported authentication methods available", true},
+		{"ssh 连不上 x：Connection timed out", false},
+		{"ssh 连不上 x：Could not resolve hostname", false},
+	}
+	for _, c := range cases {
+		if got := isAuthErr(errString(c.msg)); got != c.want {
+			t.Errorf("isAuthErr(%q) = %v, want %v", c.msg, got, c.want)
+		}
+	}
+}
+
+func TestIdentityFiles(t *testing.T) {
+	c := &Config{Block: []string{"  User u", "  IdentityFile ~/.ssh/id_ed25519", "  IdentityFile /tmp/k"}}
+	got := c.IdentityFiles()
+	if len(got) != 2 || got[0] != "~/.ssh/id_ed25519" || got[1] != "/tmp/k" {
+		t.Fatalf("got %v", got)
+	}
+}
+
+type errString string
+
+func (e errString) Error() string { return string(e) }

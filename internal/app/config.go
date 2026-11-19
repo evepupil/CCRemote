@@ -233,3 +233,15 @@ func encodeClaudeDir(p string) string {
 	}
 	return b.String()
 }
+
+// IdentityFiles 从受管 Host 块里取回 IdentityFile，供装公钥和 doctor 用。
+func (c *Config) IdentityFiles() []string {
+	var out []string
+	for _, line := range c.Block {
+		f := strings.Fields(strings.TrimSpace(line))
+		if len(f) == 2 && strings.EqualFold(f[0], "IdentityFile") {
+			out = append(out, f[1])
+		}
+	}
+	return out
+}
