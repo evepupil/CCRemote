@@ -126,48 +126,51 @@ func cmdInit(args []string) int {
 	s := NewSSH(cfg)
 	fmt.Printf("连接 %s（ssh 别名 %s）...\n", target, cfg.Alias())
 	if err := s.Ensure(); err != nil {
-		if HostKeyChanged(err) {
+		switch {
+		case HostKeyChanged(err):
 			fmt.Println("这台机器的 ssh 指纹跟上次记录的不一样，先别继续：")
 			fmt.Printf("  %s\n", err.Error())
 			fmt.Println("确认是你自己换过机器/重装系统的话，删掉 ~/.ccr/known_hosts 里对应那行再跑一次。")
 			return 1
-		}
-		if HostKeyUnknown(err) {
-			fmt.Println("第一次连这台机器。下面是它报的主机公钥指纹：")
+		case HostKeyUnknown(err):
+			fmt.Println("第一次连这台机器。下面是它的主机公钥指纹：")
 			if e2 := s.TrustHostKey(confirmFingerprint); e2 != nil {
 				fmt.Println("没装主机公钥，先不继续：" + e2.Error())
 				return 1
 			}
 			s = NewSSH(cfg)
-			err = s.Ensure()
-		}
-		if err != nil && !isAuthErr(err) {
+			if e2 := s.Ensure(); e2 != nil {
+				fmt.Println("主机公钥装好了但还连不上：" + e2.Error())
+				return 1
+			}
+		case isAuthErr(err):
+			// 第一次得把公钥装上去；之后全程不需要密码
+			fmt.Printf("主机指纹没问题，但认证没过：%s\n", err.Error())
+			fmt.Println("这个 ccr 不自带密码登录，也不用密码：装一次公钥就行。")
+			pub := pickPublicKey(cfg)
+			if pub == "" {
+				fmt.Println("本机没找到公钥。先生成一把：ssh-keygen -t ed25519，再重跑 ccr init --install-key")
+				return 1
+			}
+			if e2 := installKeyInteractive(cfg, pub); e2 != nil {
+				fmt.Println()
+				fmt.Println("自动装公钥没成功：" + e2.Error())
+				fmt.Println("手动方式（任选一种）：")
+				fmt.Printf("  1) 在能登进那台机器的终端里跑： ssh-copy-id -i %s %s\n", pub, cfg.Alias())
+				fmt.Printf("  2) 或者把 %s 里的内容追加到那台机器的 ~/.ssh/authorized_keys\n", pub)
+				return 1
+			}
+			s = NewSSH(cfg)
+			if e2 := s.Ensure(); e2 != nil {
+				fmt.Println("公钥装上了但还连不上：" + e2.Error())
+				return 1
+			}
+			fmt.Println("公钥已装好，之后不再需要密码。")
+		default:
 			fmt.Println("连不上：" + err.Error())
-			fmt.Println("提示：先确认 `ssh " + target + "` 能直接登进去（密钥、known_hosts、Tailscale 在线）")
+			fmt.Println("提示：先确认 `ssh " + target + "` 能直接登进去（密钥、known_hosts、网络是否通）")
 			return 1
 		}
-		// 第一次得把公钥装上去；之后全程不需要密码
-		fmt.Printf("主机指纹过了，但认证没过：%s\n", err.Error())
-		fmt.Println("这个 ccr 不自带密码登录，也不用密码：装一次公钥就行。")
-		pub := pickPublicKey(cfg)
-		if pub == "" {
-			fmt.Println("本机没找到公钥。先生成一把：ssh-keygen -t ed25519，再重跑 ccr init --install-key")
-			return 1
-		}
-		if err := installKeyInteractive(cfg, pub); err != nil {
-			fmt.Println()
-			fmt.Println("自动装公钥没成功：" + err.Error())
-			fmt.Println("手动方式（任选一种）：")
-			fmt.Printf("  1) 在能登进那台机器的终端里跑： ssh-copy-id -i %s %s\n", pub, cfg.Alias())
-			fmt.Printf("  2) 或者把 %s 里的内容追加到那台机器的 ~/.ssh/authorized_keys\n", pub)
-			return 1
-		}
-		s = NewSSH(cfg)
-		if err := s.Ensure(); err != nil {
-			fmt.Println("公钥装上了但还连不上：" + err.Error())
-			return 1
-		}
-		fmt.Println("公钥已装好，之后不再需要密码。")
 	}
 
 	if strings.HasPrefix(cfg.RemoteRoot, "~") {
@@ -446,7 +449,7 @@ func cmdOpen(args []string) int {
 		fmt.Println(err)
 		return 1
 	}
-	if _, err := s.Exec("command -v claude >/dev/null 2>&1"); err != nil {
+	if _, err := s.Exec(cfg.PathBootstrap() + " command -v claude >/dev/null 2>&1"); err != nil {
 		fmt.Println("远端没有 claude（不在 PATH 里）。先在那台机器上装一次并用公司账号登录：")
 		fmt.Println("  npm i -g @anthropic-ai/claude-code   # 然后在前台跑一次 claude 完成登录")
 		fmt.Printf("登录后配置会落在 %s，正好是这个用户独占的目录。\n", cfg.ClaudeDir())
@@ -473,7 +476,7 @@ func cmdOpen(args []string) int {
 	if !*safe {
 		mode += " --permission-mode bypassPermissions"
 	}
-	env := "export CLAUDE_CONFIG_DIR=" + shq(cfg.ClaudeDir()) + " TERM=xterm-256color;"
+	env := cfg.PathBootstrap() + " export CLAUDE_CONFIG_DIR=" + shq(cfg.ClaudeDir()) + " TERM=xterm-256color;"
 	if gp != nil {
 		env += gp.EnvExport()
 	}
@@ -735,7 +738,7 @@ func cmdDoctor() int {
 	err = s.Ensure()
 	report(err == nil, "ssh", map[bool]string{true: cfg.SSHHost + " (" + s.Mode() + ")", false: fmt.Sprint(err)}[err == nil])
 	if err == nil {
-		out, e2 := s.Exec("printf '%s|%s|%s|%s' \"$HOME\" \"$(command -v claude || echo -)\" \"$(command -v tmux || echo -)\" \"$(command -v git || echo -)\"")
+		out, e2 := s.Exec(cfg.PathBootstrap() + " printf '%s|%s|%s|%s' \"$HOME\" \"$(command -v claude || echo -)\" \"$(command -v tmux || echo -)\" \"$(command -v git || echo -)\"")
 		if e2 != nil {
 			report(false, "远端环境", strings.TrimSpace(out))
 		} else {
@@ -967,7 +970,7 @@ func cmdExec(args []string) int {
 	var forwards []string
 	forwards = append(forwards, gp.Forward())
 
-	env := "export CLAUDE_CONFIG_DIR=" + shq(cfg.ClaudeDir()) + ";" + gp.EnvExport()
+	env := cfg.PathBootstrap() + " export CLAUDE_CONFIG_DIR=" + shq(cfg.ClaudeDir()) + ";" + gp.EnvExport()
 	line := env + " cd " + shq(p.Remote) + " && " + strings.Join(rest, " ")
 	out, err := NewSSH(cfg).RunWithForwards(line, forwards)
 	fmt.Print(out)

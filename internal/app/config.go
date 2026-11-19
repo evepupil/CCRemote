@@ -248,3 +248,9 @@ func (c *Config) IdentityFiles() []string {
 	}
 	return out
 }
+
+// PathBootstrap 远端命令前要加的 PATH。非交互 ssh 的 PATH 只有 /usr/bin:/bin:/usr/sbin:/sbin，
+// 而 claude 原生安装器落在 ~/.local/bin、Homebrew 在 /opt/homebrew/bin —— 不补就"找不到 claude"。
+func (c *Config) PathBootstrap() string {
+	return `export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$HOME/.npm-global/bin:$PATH";`
+}
