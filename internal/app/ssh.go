@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -351,4 +352,21 @@ func splitHostPort(block []string) (host, port string) {
 		}
 	}
 	return
+}
+
+// DialLocal 探一下本机端口是否在听（供应商网关之类的）。
+func DialLocal(port int) error {
+	c, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", port), 2*time.Second)
+	if err != nil {
+		return err
+	}
+	return c.Close()
+}
+
+// randInt 给隧道端口用的伪随机（不需要密码学强度）。
+func randInt(n int) int {
+	if n <= 0 {
+		return 0
+	}
+	return int(time.Now().UnixNano()/int64(time.Microsecond)) % n
 }

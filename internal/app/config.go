@@ -14,12 +14,13 @@ import (
 // Config 是 ccr 的唯一本地配置。首版没有服务端，所有字段都由 `ccr init` 手动填。
 // 接服务端以后，服务端下发的设备/工作区只需要覆盖 HostBlock / RemoteRoot。
 type Config struct {
-	User       string   `json:"user"`        // CCRemote 用户名（首版只当标识，用来隔离远端工作区）
-	SSHHost    string   `json:"ssh_host"`    // 用户填的原始目标，只用于显示
-	RemoteRoot string   `json:"remote_root"` // 远端每用户根目录（绝对路径）
-	Mutagen    string   `json:"mutagen_path,omitempty"`
-	Block      []string `json:"ssh_block,omitempty"` // 写进 ~/.ssh/config 的 Host 内容
-	CreatedAt  string   `json:"created_at,omitempty"`
+	User       string          `json:"user"`        // CCRemote 用户名（首版只当标识，用来隔离远端工作区）
+	SSHHost    string          `json:"ssh_host"`    // 用户填的原始目标，只用于显示
+	RemoteRoot string          `json:"remote_root"` // 远端每用户根目录（绝对路径）
+	Mutagen    string          `json:"mutagen_path,omitempty"`
+	Block      []string        `json:"ssh_block,omitempty"` // 写进 ~/.ssh/config 的 Host 内容
+	Provider   *ProviderConfig `json:"provider,omitempty"`  // 远端 Claude 用哪个后端
+	CreatedAt  string          `json:"created_at,omitempty"`
 }
 
 var errNotInitialized = errors.New("还没初始化：先跑 ccr init --user <名字> --host <user@host>")

@@ -45,6 +45,8 @@ func Main(args []string) int {
 		return cmdStatus()
 	case "sync":
 		return cmdSync(rest)
+	case "provider", "prov":
+		return cmdProvider(rest)
 	case "sessions", "session":
 		return cmdSessions(rest)
 	case "exec":
@@ -472,11 +474,35 @@ func cmdOpen(args []string) int {
 		forwards = append(forwards, gp.Forward())
 	}
 
+	// 供应商：local 模式再开一条 -R 到本机端点，并把 BASE_URL 指到隧道口
+	provEnv := ""
+	if prv := cfg.provider(); prv.Mode == "local" {
+		lport, perr := prv.localPort()
+		if perr != nil {
+			fmt.Println(perr)
+			return 1
+		}
+		if err := DialLocal(lport); err != nil {
+			fmt.Printf("本机端点 %d 没在听（%v）。先把网关起起来，或 ccr provider login 切回远端登录。\n", lport, err)
+			return 1
+		}
+		rport := 42000 + randInt(2000)
+		forwards = append(forwards, fmt.Sprintf("127.0.0.1:%d:127.0.0.1:%d", rport, lport))
+		provEnv = prv.exportLine(fmt.Sprintf("http://127.0.0.1:%d", rport))
+		fmt.Printf("供应商: %s → 本机 %d → 隧道 %d\n", prv.BaseURL, lport, rport)
+	} else if prv := cfg.provider(); prv.Mode == "direct" {
+		provEnv = prv.exportLine("")
+		fmt.Printf("供应商: 远端直连 %s\n", prv.BaseURL)
+	}
+
 	mode := "claude"
 	if !*safe {
 		mode += " --permission-mode bypassPermissions"
 	}
 	env := cfg.PathBootstrap() + " export CLAUDE_CONFIG_DIR=" + shq(cfg.ClaudeDir()) + " TERM=xterm-256color;"
+	if provEnv != "" {
+		env += provEnv
+	}
 	if gp != nil {
 		env += gp.EnvExport()
 	}
@@ -725,6 +751,18 @@ func cmdDoctor() int {
 	}
 
 	report(true, "配置", fmt.Sprintf("%s (user=%s)", configPath(), cfg.User))
+	if prv := cfg.provider(); true {
+		switch prv.Mode {
+		case "local":
+			port, _ := prv.localPort()
+			ok := DialLocal(port) == nil
+			report(ok, "供应商", fmt.Sprintf("local %s（本机端口 %d %s）", prv.BaseURL, port, map[bool]string{true: "在听", false: "没在听"}[ok]))
+		case "direct":
+			report(true, "供应商", "direct "+prv.BaseURL+"（远端直连）")
+		default:
+			report(true, "供应商", "login（远端自己的 Claude 账号）")
+		}
+	}
 
 	m, merr := NewMutagen(cfg)
 	if merr != nil {
@@ -838,6 +876,13 @@ func usage() {
   ccr sync <项目> --resolve <相对路径> --keep local|remote
   ccr sync --pause | --resume   暂停 / 恢复
 
+  ccr provider [show|login|local|direct|test]
+                                远端那个 Claude 用哪个后端：
+                                  login  远端自己登录 Claude 账号（默认）
+                                  local  本机端点（magpie/自建网关），经 ssh -R 隧道，远端不用登录
+                                         ccr provider local --from-claude-settings
+                                         ccr provider local --url http://127.0.0.1:3425 --token xxx
+                                  direct 远端能直连的端点：ccr provider direct --url https://... --key xxx
   ccr sessions import <项目> [--dry-run] [--force] [--since 7d]
                                 把本机这个项目的会话搬到远端（一次性，不实时同步）
   ccr sessions export <项目>     反向拉回来
@@ -970,7 +1015,20 @@ func cmdExec(args []string) int {
 	var forwards []string
 	forwards = append(forwards, gp.Forward())
 
-	env := cfg.PathBootstrap() + " export CLAUDE_CONFIG_DIR=" + shq(cfg.ClaudeDir()) + ";" + gp.EnvExport()
+	provEnv := ""
+	if prv := cfg.provider(); prv.Mode == "local" {
+		lport, perr := prv.localPort()
+		if perr != nil {
+			fmt.Println(perr)
+			return 1
+		}
+		rport := 42000 + randInt(2000)
+		forwards = append(forwards, fmt.Sprintf("127.0.0.1:%d:127.0.0.1:%d", rport, lport))
+		provEnv = prv.exportLine(fmt.Sprintf("http://127.0.0.1:%d", rport))
+	} else if prv := cfg.provider(); prv.Mode == "direct" {
+		provEnv = prv.exportLine("")
+	}
+	env := cfg.PathBootstrap() + " export CLAUDE_CONFIG_DIR=" + shq(cfg.ClaudeDir()) + ";" + provEnv + gp.EnvExport()
 	line := env + " cd " + shq(p.Remote) + " && " + strings.Join(rest, " ")
 	out, err := NewSSH(cfg).RunWithForwards(line, forwards)
 	fmt.Print(out)
@@ -1046,3 +1104,5 @@ func confirmFingerprint(fps []string) bool {
 	line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
 	return strings.EqualFold(strings.TrimSpace(line), "yes") || strings.EqualFold(strings.TrimSpace(line), "y")
 }
+
+func newFlagSet(name string) *flag.FlagSet { return flag.NewFlagSet(name, flag.ExitOnError) }
