@@ -221,3 +221,24 @@ func (s *SSH) RunWithForwards(cmdline string, forwards []string) (string, error)
 	err := c.Run()
 	return buf.String(), err
 }
+
+// WriteRemote 把字节写到远端文件（走 ssh 的 stdin，不落本地临时文件）。
+func (s *SSH) WriteRemote(path string, data []byte) error {
+	if err := s.Ensure(); err != nil {
+		return err
+	}
+	dir := path[:strings.LastIndex(path, "/")]
+	cmdline := "mkdir -p " + shq(dir) + " && cat > " + shq(path)
+	c := exec.Command("ssh", append(s.targetArgs(), cmdline)...)
+	c.Stdin = bytes.NewReader(data)
+	var errb bytes.Buffer
+	c.Stderr = &errb
+	if err := c.Run(); err != nil {
+		msg := strings.TrimSpace(errb.String())
+		if msg == "" {
+			msg = err.Error()
+		}
+		return fmt.Errorf("%s", msg)
+	}
+	return nil
+}

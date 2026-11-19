@@ -1,3 +1,5 @@
 ccr.exe
+ccr-darwin-arm64
+ccr-darwin-amd64
 *.exe
-/dist/
+/build/

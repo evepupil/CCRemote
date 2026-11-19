@@ -45,6 +45,8 @@ func Main(args []string) int {
 		return cmdStatus()
 	case "sync":
 		return cmdSync(rest)
+	case "sessions", "session":
+		return cmdSessions(rest)
 	case "exec":
 		return cmdExec(rest)
 	case "doctor":
@@ -397,6 +399,13 @@ func cmdOpen(args []string) int {
 		fmt.Println(err)
 		return 1
 	}
+	if _, err := s.Exec("command -v claude >/dev/null 2>&1"); err != nil {
+		fmt.Println("远端没有 claude（不在 PATH 里）。先在那台机器上装一次并用公司账号登录：")
+		fmt.Println("  npm i -g @anthropic-ai/claude-code   # 然后在前台跑一次 claude 完成登录")
+		fmt.Printf("登录后配置会落在 %s，正好是这个用户独占的目录。\n", cfg.ClaudeDir())
+		return 1
+	}
+
 	// 隧道层面的保活：掉线自动重建，不管会话
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
@@ -779,6 +788,10 @@ func usage() {
   ccr sync <项目> --resolve <相对路径> --keep local|remote
   ccr sync --pause | --resume   暂停 / 恢复
 
+  ccr sessions import <项目> [--dry-run] [--force] [--since 7d]
+                                把本机这个项目的会话搬到远端（一次性，不实时同步）
+  ccr sessions export <项目>     反向拉回来
+
   ccr doctor                    体检
   ccr tunnel                    前台保持隧道（自带重连）
 
@@ -816,11 +829,17 @@ func findShimBinary() string {
 	if err != nil {
 		return ""
 	}
-	dir := filepath.Dir(exe)
-	for _, n := range []string{"ccr-darwin-arm64", "ccr-darwin-amd64"} {
-		p := filepath.Join(dir, n)
-		if st, err := os.Stat(p); err == nil && !st.IsDir() {
-			return p
+	exeDir := filepath.Dir(exe)
+	dirs := []string{exeDir, filepath.Join(exeDir, "build")}
+	if wd, err := os.Getwd(); err == nil {
+		dirs = append(dirs, filepath.Join(wd, "build"))
+	}
+	for _, dir := range dirs {
+		for _, n := range []string{"ccr-darwin-arm64", "ccr-darwin-amd64"} {
+			p := filepath.Join(dir, n)
+			if st, err := os.Stat(p); err == nil && !st.IsDir() {
+				return p
+			}
 		}
 	}
 	return ""
