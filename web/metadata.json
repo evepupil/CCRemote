@@ -1,0 +1,6 @@
+{
+  "name": "CCRemote — 本地编辑，远端运行 Claude Code 的轻量同步与双隧道工具",
+  "description": "纯 Go 单一静态二进制 CLI，通过 Mutagen 实时双向同步与 SSH 反向隧道，让代码留在本地编辑、Claude Code 与构建任务跑在远端 Mac 或 Linux 上。",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}
