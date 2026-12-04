@@ -1,0 +1,160 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 500" width="1200" height="500" shape-rendering="crispEdges" role="img" aria-label="CCRemote 系统架构图">
+  <defs>
+    <style>
+      .sans { font-family: "Inter Tight", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif; }
+      .mono { font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    </style>
+  </defs>
+
+  <!-- Outer Canvas (Warm Paper) -->
+  <rect x="0" y="0" width="1200" height="500" fill="#F5F0E6"/>
+  <rect x="1.5" y="1.5" width="1197" height="497" fill="none" stroke="#141413" stroke-width="3"/>
+
+  <!-- Top Header Bar -->
+  <rect x="0" y="0" width="1200" height="44" fill="#D97757"/>
+  <line x1="0" y1="44" x2="1200" y2="44" stroke="#141413" stroke-width="2"/>
+  <text x="28" y="27" fill="#141413" font-size="13" font-weight="700" class="mono">ARCHITECTURE // 本地编辑 × 双路同步与反向隧道 × 远端隔离执行 × 可选供应商出口</text>
+  <rect x="1008" y="11" width="164" height="22" fill="#141413"/>
+  <text x="1090" y="26" text-anchor="middle" fill="#E89674" font-size="11" font-weight="700" class="mono">0 REMOTE GIT KEYS</text>
+
+  <!-- Subtle Grid Backdrop Lines -->
+  <line x1="304" y1="44" x2="304" y2="500" stroke="#141413" stroke-width="1" stroke-dasharray="4 4" opacity="0.25"/>
+  <line x1="600" y1="44" x2="600" y2="500" stroke="#141413" stroke-width="1" stroke-dasharray="4 4" opacity="0.25"/>
+  <line x1="896" y1="44" x2="896" y2="500" stroke="#141413" stroke-width="1" stroke-dasharray="4 4" opacity="0.25"/>
+
+  <!-- Column Headers -->
+  <g>
+    <rect x="24" y="64" width="252" height="32" fill="#141413"/>
+    <text x="36" y="85" fill="#E89674" font-size="12" font-weight="700" class="mono">01 / 本地开发机</text>
+
+    <rect x="324" y="64" width="252" height="32" fill="#141413"/>
+    <text x="336" y="85" fill="#FAF8F4" font-size="12" font-weight="700" class="mono">02 / 同步与双反向隧道</text>
+
+    <rect x="624" y="64" width="252" height="32" fill="#141413"/>
+    <text x="636" y="85" fill="#FAF8F4" font-size="12" font-weight="700" class="mono">03 / 远端隔离工作区</text>
+
+    <rect x="924" y="64" width="252" height="32" fill="#141413"/>
+    <text x="936" y="85" fill="#E89674" font-size="12" font-weight="700" class="mono">04 / 供应商后端出口</text>
+  </g>
+
+  <!-- COLUMN 1: LOCAL MACHINE -->
+  <g>
+    <rect x="24" y="114" width="252" height="74" fill="#FAF8F4" stroke="#141413" stroke-width="2"/>
+    <rect x="24" y="114" width="8" height="74" fill="#D97757"/>
+    <text x="44" y="142" fill="#141413" font-size="16" font-weight="700" class="sans">本地编辑器 &amp; 代码</text>
+    <text x="44" y="168" fill="#141413" font-size="12" font-weight="500" class="mono">IDE + 本地项目目录</text>
+
+    <rect x="24" y="204" width="252" height="74" fill="#FAF8F4" stroke="#141413" stroke-width="2"/>
+    <rect x="24" y="204" width="8" height="74" fill="#5EA688"/>
+    <text x="44" y="232" fill="#141413" font-size="16" font-weight="700" class="sans">真实 .git 与密钥</text>
+    <text x="44" y="258" fill="#141413" font-size="12" font-weight="500" class="mono">SSH Key · gh · GPG 留本机</text>
+
+    <rect x="24" y="294" width="252" height="74" fill="#FAF8F4" stroke="#141413" stroke-width="2"/>
+    <rect x="24" y="294" width="8" height="74" fill="#E5B24C"/>
+    <text x="44" y="322" fill="#141413" font-size="16" font-weight="700" class="sans">ccr CLI &amp; GitProxy</text>
+    <text x="44" y="348" fill="#141413" font-size="12" font-weight="500" class="mono">~/.ccr/ + 127.0.0.1 代理</text>
+
+    <rect x="24" y="384" width="252" height="74" fill="#FAF8F4" stroke="#141413" stroke-width="2"/>
+    <rect x="24" y="384" width="8" height="74" fill="#6F95C4"/>
+    <text x="44" y="412" fill="#141413" font-size="15" font-weight="700" class="sans">本地 Claude 记忆与网关</text>
+    <text x="44" y="438" fill="#141413" font-size="12" font-weight="500" class="mono">~/.claude/memory &amp; 本地 API</text>
+  </g>
+
+  <!-- COLUMN 2: SYNC & TUNNELS -->
+  <g>
+    <rect x="324" y="114" width="252" height="104" fill="#FAF8F4" stroke="#141413" stroke-width="2"/>
+    <rect x="324" y="114" width="252" height="28" fill="#5EA688"/>
+    <text x="338" y="133" fill="#141413" font-size="12" font-weight="700" class="mono">MUTAGEN TWO-WAY-SAFE</text>
+    <text x="338" y="162" fill="#141413" font-size="13" font-weight="700" class="mono">代码 + 项目记忆双路同步</text>
+    <text x="338" y="184" fill="#141413" font-size="12" class="sans">--ignore-vcs + 26 项内置忽略</text>
+    <text x="338" y="203" fill="#141413" font-size="12" class="sans">双端同改记冲突，绝不覆盖</text>
+
+    <rect x="324" y="234" width="252" height="104" fill="#FAF8F4" stroke="#141413" stroke-width="2"/>
+    <rect x="324" y="234" width="252" height="28" fill="#D97757"/>
+    <text x="338" y="253" fill="#141413" font-size="12" font-weight="700" class="mono">SSH -R // GIT 反向隧道</text>
+    <text x="338" y="282" fill="#141413" font-size="13" font-weight="700" class="mono">CCR_GIT_TOKEN 一次性令牌</text>
+    <text x="338" y="304" fill="#141413" font-size="12" class="sans">转发 argv / cwd / stdin 回本机</text>
+    <text x="338" y="323" fill="#141413" font-size="12" class="sans">独立临时端口，同机用户隔离</text>
+
+    <rect x="324" y="354" width="252" height="104" fill="#FAF8F4" stroke="#141413" stroke-width="2"/>
+    <rect x="324" y="354" width="252" height="28" fill="#E5B24C"/>
+    <text x="338" y="373" fill="#141413" font-size="12" font-weight="700" class="mono">SSH -R // 供应商反向隧道</text>
+    <text x="338" y="402" fill="#141413" font-size="13" font-weight="700" class="mono">local 模式按需启用</text>
+    <text x="338" y="424" fill="#141413" font-size="12" class="sans">注入 ANTHROPIC_BASE_URL</text>
+    <text x="338" y="443" fill="#141413" font-size="12" class="sans">与 Git 隧道双路并行互不干扰</text>
+  </g>
+
+  <!-- COLUMN 3: REMOTE ISOLATED WORKSPACE -->
+  <g>
+    <rect x="624" y="114" width="252" height="104" fill="#FAF8F4" stroke="#141413" stroke-width="2"/>
+    <rect x="624" y="114" width="252" height="28" fill="#141413"/>
+    <text x="638" y="133" fill="#E89674" font-size="12" font-weight="700" class="mono">~/ccr/&lt;user&gt;/workspace/</text>
+    <text x="638" y="164" fill="#141413" font-size="13" font-weight="600" class="sans">每用户独立代码工作区</text>
+    <text x="638" y="186" fill="#141413" font-size="12" class="sans">无 .git，重构建与测试全放这里</text>
+    <text x="638" y="205" fill="#141413" font-size="12" class="sans">改完代码实时回传本地 IDE</text>
+
+    <rect x="624" y="234" width="252" height="104" fill="#FAF8F4" stroke="#141413" stroke-width="2"/>
+    <rect x="624" y="234" width="252" height="28" fill="#B64E2C"/>
+    <text x="638" y="253" fill="#FAF8F4" font-size="12" font-weight="700" class="mono">~/ccr/&lt;user&gt;/bin/git</text>
+    <text x="638" y="284" fill="#141413" font-size="13" font-weight="600" class="sans">远端 Git 替身 (ccr 软链)</text>
+    <text x="638" y="306" fill="#141413" font-size="12" class="sans">置顶会话 PATH 接管 git 调用</text>
+    <text x="638" y="325" fill="#141413" font-size="12" class="sans">同源码编译 ccr-darwin-arm64</text>
+
+    <rect x="624" y="354" width="252" height="104" fill="#FAF8F4" stroke="#141413" stroke-width="2"/>
+    <rect x="624" y="354" width="252" height="28" fill="#141413"/>
+    <text x="638" y="373" fill="#FAF8F4" font-size="12" font-weight="700" class="mono">~/ccr/&lt;user&gt;/claude/</text>
+    <text x="638" y="404" fill="#141413" font-size="13" font-weight="600" class="sans">独占 CLAUDE_CONFIG_DIR</text>
+    <text x="638" y="426" fill="#141413" font-size="12" class="sans">tmux new -A 兜底断线接回</text>
+    <text x="638" y="445" fill="#141413" font-size="12" class="sans">支持 sessions import / export</text>
+  </g>
+
+  <!-- COLUMN 4: PROVIDER MODES -->
+  <g>
+    <rect x="924" y="114" width="252" height="104" fill="#F0AC86" stroke="#141413" stroke-width="2"/>
+    <rect x="924" y="114" width="10" height="104" fill="#B64E2C"/>
+    <text x="946" y="142" fill="#141413" font-size="13" font-weight="700" class="mono">MODE 1: login (默认)</text>
+    <text x="946" y="166" fill="#141413" font-size="13" font-weight="600" class="sans">远端自有 Claude 账号</text>
+    <text x="946" y="188" fill="#141413" font-size="12" class="mono">请求出口：远端机器</text>
+    <text x="946" y="206" fill="#141413" font-size="12" class="mono">ccr provider login</text>
+
+    <rect x="924" y="234" width="252" height="104" fill="#FAF8F4" stroke="#141413" stroke-width="2"/>
+    <rect x="924" y="234" width="10" height="104" fill="#5EA688"/>
+    <text x="946" y="262" fill="#141413" font-size="13" font-weight="700" class="mono">MODE 2: local</text>
+    <text x="946" y="286" fill="#141413" font-size="13" font-weight="600" class="sans">经 ssh -R 复用本机端点</text>
+    <text x="946" y="308" fill="#141413" font-size="12" class="mono">请求出口：本机网关</text>
+    <text x="946" y="326" fill="#141413" font-size="12" class="mono">--from-claude-settings</text>
+
+    <rect x="924" y="354" width="252" height="104" fill="#FAF8F4" stroke="#141413" stroke-width="2"/>
+    <rect x="924" y="354" width="10" height="104" fill="#6F95C4"/>
+    <text x="946" y="382" fill="#141413" font-size="13" font-weight="700" class="mono">MODE 3: direct</text>
+    <text x="946" y="406" fill="#141413" font-size="13" font-weight="600" class="sans">远端直连公网/内网 API</text>
+    <text x="946" y="428" fill="#141413" font-size="12" class="mono">请求出口：目标端点</text>
+    <text x="946" y="446" fill="#141413" font-size="12" class="mono">ccr provider test 验通</text>
+  </g>
+
+  <!-- Orthogonal Connectors -->
+  <g stroke="#141413" stroke-width="2" fill="none">
+    <!-- Col 1 -> Col 2 -->
+    <line x1="276" y1="151" x2="320" y2="151"/>
+    <line x1="276" y1="241" x2="300" y2="241"/><line x1="300" y1="241" x2="300" y2="286"/><line x1="300" y1="286" x2="320" y2="286"/>
+    <line x1="276" y1="331" x2="300" y2="331"/><line x1="300" y1="331" x2="300" y2="406"/><line x1="300" y1="406" x2="320" y2="406"/>
+    <line x1="276" y1="421" x2="320" y2="421"/>
+
+    <!-- Col 2 -> Col 3 -->
+    <line x1="576" y1="166" x2="620" y2="166"/>
+    <line x1="576" y1="286" x2="620" y2="286"/>
+    <line x1="576" y1="406" x2="620" y2="406"/>
+
+    <!-- Col 3 -> Col 4 -->
+    <line x1="876" y1="166" x2="920" y2="166"/>
+    <line x1="876" y1="286" x2="920" y2="286"/>
+    <line x1="876" y1="406" x2="920" y2="406"/>
+  </g>
+
+  <!-- Pixel Arrowheads -->
+  <g fill="#141413">
+    <rect x="316" y="147" width="6" height="8"/><rect x="316" y="282" width="6" height="8"/><rect x="316" y="402" width="6" height="8"/><rect x="316" y="417" width="6" height="8"/>
+    <rect x="616" y="162" width="6" height="8"/><rect x="616" y="282" width="6" height="8"/><rect x="616" y="402" width="6" height="8"/>
+    <rect x="916" y="162" width="6" height="8"/><rect x="916" y="282" width="6" height="8"/><rect x="916" y="402" width="6" height="8"/>
+  </g>
+</svg>
