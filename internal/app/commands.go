@@ -14,7 +14,8 @@ import (
 	"time"
 )
 
-const version = "0.1.0"
+// version 默认值；CI 打包时通过 -ldflags "-X github.com/ccremote/ccr/internal/app.version=..." 注入
+var version = "0.1.0"
 
 func sshExec(cfg *Config, cmd string) (string, error) {
 	return NewSSH(cfg).Exec(cmd)

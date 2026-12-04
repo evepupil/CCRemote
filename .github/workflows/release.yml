@@ -1,0 +1,158 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "手动试打包版本号（留空则使用 dev-<sha>，仅上传 Actions 产物不发正式 Release）"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build & Publish ccr
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Vet & Test
+        run: |
+          go vet ./...
+          go test -v -race ./...
+
+      - name: Resolve version
+        id: meta
+        shell: bash
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            TAG="${GITHUB_REF_NAME}"
+            VERSION="${TAG#v}"
+            IS_RELEASE="true"
+          else
+            INPUT_VER="${{ inputs.version }}"
+            if [ -n "$INPUT_VER" ]; then
+              VERSION="${INPUT_VER#v}"
+            else
+              VERSION="dev-${GITHUB_SHA:0:7}"
+            fi
+            TAG=""
+            IS_RELEASE="false"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "is_release=${IS_RELEASE}" >> "$GITHUB_OUTPUT"
+          echo "Resolved VERSION=${VERSION}, TAG=${TAG}, IS_RELEASE=${IS_RELEASE}"
+
+      - name: Build binaries
+        env:
+          CGO_ENABLED: "0"
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          LDFLAGS="-s -w -X github.com/ccremote/ccr/internal/app.version=${VERSION}"
+          mkdir -p dist/raw
+
+          GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "$LDFLAGS" -o dist/raw/ccr-windows-amd64.exe ./cmd/ccr
+          GOOS=darwin  GOARCH=arm64 go build -trimpath -ldflags "$LDFLAGS" -o dist/raw/ccr-darwin-arm64 ./cmd/ccr
+          GOOS=darwin  GOARCH=amd64 go build -trimpath -ldflags "$LDFLAGS" -o dist/raw/ccr-darwin-amd64 ./cmd/ccr
+          GOOS=linux   GOARCH=amd64 go build -trimpath -ldflags "$LDFLAGS" -o dist/raw/ccr-linux-amd64 ./cmd/ccr
+          GOOS=linux   GOARCH=arm64 go build -trimpath -ldflags "$LDFLAGS" -o dist/raw/ccr-linux-arm64 ./cmd/ccr
+
+          ls -lh dist/raw
+
+      - name: Package bundles & checksums
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist/release dist/stage
+
+          # 单个平台裸二进制，方便只下载单文件或单独替换远端替身
+          cp dist/raw/* dist/release/
+
+          # 组装各客户端“解压即用”包：本机 ccr + 远端 git 替身放在同目录
+          pack_bundle() {
+            local goos="$1"
+            local goarch="$2"
+            local raw_bin="$3"
+            local bin_name="$4"
+            local ext="$5"
+            local pkg="ccr_${VERSION}_${goos}_${goarch}"
+            local dir="dist/stage/${pkg}"
+
+            rm -rf "$dir"
+            mkdir -p "$dir"
+            cp "dist/raw/${raw_bin}" "${dir}/${bin_name}"
+            cp dist/raw/ccr-darwin-arm64 "${dir}/ccr-darwin-arm64"
+            cp dist/raw/ccr-darwin-amd64 "${dir}/ccr-darwin-amd64"
+            cp dist/raw/ccr-linux-amd64  "${dir}/ccr-linux-amd64"
+            if [ -f LICENSE ]; then cp LICENSE "${dir}/LICENSE"; fi
+            if [ -f README.md ]; then cp README.md "${dir}/README.md"; fi
+
+            if [ "$ext" = "zip" ]; then
+              (cd dist/stage && zip -qr "../release/${pkg}.zip" "${pkg}")
+            else
+              tar -C dist/stage -czf "dist/release/${pkg}.tar.gz" "${pkg}"
+            fi
+          }
+
+          pack_bundle windows amd64 ccr-windows-amd64.exe ccr.exe zip
+          pack_bundle darwin  arm64 ccr-darwin-arm64      ccr     tar.gz
+          pack_bundle darwin  amd64 ccr-darwin-amd64      ccr     tar.gz
+          pack_bundle linux   amd64 ccr-linux-amd64       ccr     tar.gz
+          pack_bundle linux   arm64 ccr-linux-arm64       ccr     tar.gz
+
+          (cd dist/release && sha256sum * > checksums.txt)
+          ls -lh dist/release
+          cat dist/release/checksums.txt
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ccr-${{ steps.meta.outputs.version }}
+          path: dist/release/*
+          retention-days: 14
+
+      - name: Publish GitHub Release
+        if: steps.meta.outputs.is_release == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          NOTES=$(cat <<EOF
+          ## 安装说明
+
+          下载对应本机系统的压缩包解压即可使用（包内已自带本机 \`ccr\` 与 \`ccr-darwin-arm64\` / \`ccr-darwin-amd64\` / \`ccr-linux-amd64\` 远端 git 替身，位于同一目录，\`ccr init\` 会自动识别并部署）：
+
+          - **Windows (x64)**：\`ccr_${VERSION}_windows_amd64.zip\`
+          - **macOS (Apple Silicon)**：\`ccr_${VERSION}_darwin_arm64.tar.gz\`
+          - **macOS (Intel)**：\`ccr_${VERSION}_darwin_amd64.tar.gz\`
+          - **Linux (x64 / ARM64)**：\`ccr_${VERSION}_linux_amd64.tar.gz\` / \`ccr_${VERSION}_linux_arm64.tar.gz\`
+
+          也可直接下载单平台裸二进制文件，校验和见 \`checksums.txt\`。
+          EOF
+          )
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/release/* --clobber
+          else
+            gh release create "$TAG" dist/release/* \
+              --title "CCRemote ${TAG}" \
+              --notes "$NOTES" \
+              --generate-notes
+          fi
