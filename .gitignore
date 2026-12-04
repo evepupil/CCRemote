@@ -3,3 +3,7 @@ ccr-darwin-arm64
 ccr-darwin-amd64
 *.exe
 /build/
+web/node_modules/
+web/dist/
+.wrangler/
+
